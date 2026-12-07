@@ -8,7 +8,7 @@ import { DEFAULT_WINDOW, type WindowConfig } from './render/windowTypes.js';
  */
 
 /** Annotation tools (spec 1.0 objects the student adds as an overlay). */
-export type ToolId = 'pan' | 'select' | 'pen' | 'highlighter' | 'eraser' | 'text' | 'rect' | 'ellipse' | 'line' | 'arrow';
+export type ToolId = 'pan' | 'select' | 'pen' | 'highlighter' | 'eraser' | 'text' | 'rect' | 'ellipse' | 'line' | 'arrow' | 'laser';
 
 /** Built-in dock items. `'|'` draws a divider. */
 export type DockItemId =
