@@ -76,3 +76,53 @@ export function translucent(color: string, alpha = 0.42): string {
   const hex = m[1]!.length === 3 ? m[1]!.split('').map((c) => c + c).join('') : m[1]!;
   return `#${hex}${Math.round(alpha * 255).toString(16).padStart(2, '0')}`;
 }
+
+/**
+ * The trim eraser (after ChalkBook's): what is left of a stroke after a circle at (cx, cy) of `radius` page units rubs it, as strokes
+ * (none when the circle covers all of it, two or more when it cuts through the middle). The stroke's own width counts, so what disappears
+ * is what was seen. Resampled every 2 units and bucketed inside / outside: plenty for a hand's gesture.
+ */
+export function trimInk(ink: Extract<LessonObject, { type: 'ink' }>, cx: number, cy: number, radius: number, newId: () => string): Extract<LessonObject, { type: 'ink' }>[] {
+  const r = radius + ink.size / 2, pts = ink.points;
+  const local: Point[] = [];
+  if (pts.length >= 2) local.push({ x: pts[0]!, y: pts[1]! });
+  for (let i = 0; i + 3 < pts.length; i += 2) {
+    const x1 = pts[i]!, y1 = pts[i + 1]!, x2 = pts[i + 2]!, y2 = pts[i + 3]!;
+    const n = Math.max(1, Math.round(Math.hypot(x2 - x1, y2 - y1) / 2));
+    for (let s = 1; s <= n; s++) local.push({ x: x1 + ((x2 - x1) * s) / n, y: y1 + ((y2 - y1) * s) / n });
+  }
+  const outside = (p: Point) => Math.hypot(ink.x + p.x - cx, ink.y + p.y - cy) > r;
+  if (local.length === 0) return [];
+  if (local.length === 1) return outside(local[0]!) ? [ink] : [];
+  if (local.every(outside)) return [ink];
+  const out: Extract<LessonObject, { type: 'ink' }>[] = [];
+  let run: Point[] = [];
+  const flush = () => {
+    if (run.length >= 2) {
+      // offsets from the fragment's own first point (spec 1.0 §3.4)
+      const o = run[0]!, q = (v: number) => Math.round(v * 10) / 10;
+      out.push({ ...ink, id: newId(), x: q(ink.x + o.x), y: q(ink.y + o.y), points: run.flatMap((p) => [q(p.x - o.x), q(p.y - o.y)]) });
+    }
+    run = [];
+  };
+  for (const p of local) { if (outside(p)) run.push(p); else flush(); }
+  flush();
+  return out;
+}
+
+/**
+ * Which pointers draw (after ChalkBook's smartboard input): a pen always; a mouse always; a finger unless a pen has been used on this
+ * screen (then fingers are for the hand resting on the board and for moving about: active-pen boards), and never a contact as wide as a
+ * palm. One per page: `seen` is shared.
+ */
+export const pointers = {
+  penSeen: false,
+  lastPen: 0,
+  draws(e: { pointerType: string; width: number; height: number; timeStamp: number }): boolean {
+    if (e.pointerType === 'pen') { this.penSeen = true; this.lastPen = e.timeStamp; return true; }
+    if (e.pointerType === 'mouse') return true;
+    if (this.penSeen) return false;
+    if (e.width > 35 || e.height > 35) return false;
+    return true;
+  },
+};

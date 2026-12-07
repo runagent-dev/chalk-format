@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { composeOverlay, diffLesson, parseOverlay, type Lesson, type LessonObject } from '@chalk-format/model';
+import { composeOverlay, diffLesson, parseOverlay, type Lesson, type LessonObject, type LessonPage } from '@chalk-format/model';
 import { edit } from './state.js';
 
 const base: Lesson = {
@@ -53,5 +53,22 @@ describe('notes on an edited book (authoring)', () => {
     const ov = diffLesson(edited, moved, { id: base.id, version: 10 });
     expect(JSON.stringify(ov)).toContain('n1');
     expect(JSON.stringify(ov)).not.toContain('added');
+  });
+});
+
+describe('board and clearing edits', () => {
+  const page = (id: string, objects: LessonObject[] = []): LessonPage => ({ id, title: '', background: { type: 'blank' }, objects, width: 100, height: 100 });
+  const dot = (id: string): LessonObject => ({ id, type: 'ink', x: 0, y: 0, points: [0, 0], color: '#000', size: 2 });
+  const l0: Lesson = { id: 'b', title: '', locale: 'en', pages: [page('p1', [dot('a'), dot('own')])], snipPages: [], createdAt: '', updatedAt: '' };
+  it('adds a page after another, removes it, never the last', () => {
+    const l1 = edit.addPage(page('p2'))(l0);
+    const l2 = edit.addPage(page('p3'), 'p1')(l1);
+    expect(l2.pages.map((p) => p.id)).toEqual(['p1', 'p3', 'p2']);
+    expect(edit.removePage('p3')(l2).pages.map((p) => p.id)).toEqual(['p1', 'p2']);
+    expect(edit.removePage('p1')(l0)).toBe(l0);
+  });
+  it('clears a page of what keep does not keep, splices an object', () => {
+    expect(edit.clear('p1', (o) => o.id === 'a')(l0).pages[0]!.objects.map((o) => o.id)).toEqual(['a']);
+    expect(edit.splice('p1', 'a', [dot('x'), dot('y')])(l0).pages[0]!.objects.map((o) => o.id)).toEqual(['x', 'y', 'own']);
   });
 });
