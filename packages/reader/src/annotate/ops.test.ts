@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LessonObject } from '@chalk-format/model';
-import { bounds, hits, inkFrom, moved, topHit, translucent } from './ops.js';
+import { bounds, hits, inkFrom, moved, pointers, topHit, translucent, trimInk } from './ops.js';
 
 const ink: LessonObject = { id: 'i', type: 'ink', x: 100, y: 100, points: [0, 0, 50, 0, 50, 50], color: '#000', size: 6 };
 const rect: LessonObject = { id: 'r', type: 'rect', x: 0, y: 0, width: 80, height: 40, fill: 'transparent', stroke: '#000', strokeWidth: 2 };
@@ -40,5 +40,35 @@ describe('annotation geometry', () => {
     expect(translucent('#ffe066')).toBe('#ffe0666b');
     expect(translucent('#abc', 1)).toBe('#aabbccff');
     expect(translucent('rgb(1,2,3)')).toBe('rgb(1,2,3)');
+  });
+});
+
+describe('trimInk', () => {
+  const ink = { id: 'a', type: 'ink' as const, x: 0, y: 0, points: [0, 0, 100, 0], color: '#000', size: 2 };
+  let n = 0;
+  const id = () => `f${n++}`;
+  it('cuts a stroke in two where the circle crosses its middle', () => {
+    const out = trimInk(ink, 50, 0, 10, id);
+    expect(out).toHaveLength(2);
+    expect(out[0]!.x).toBe(0);
+    expect(out[1]!.x).toBeGreaterThan(55);
+    // offsets from each fragment's own first point
+    expect(out[1]!.points[0]).toBe(0);
+  });
+  it('keeps a stroke the circle misses, removes one it covers', () => {
+    expect(trimInk(ink, 50, 40, 10, id)).toEqual([ink]);
+    expect(trimInk(ink, 50, 0, 80, id)).toEqual([]);
+  });
+});
+
+describe('pointers', () => {
+  it('lets fingers draw until a pen is used, never a palm', () => {
+    pointers.penSeen = false;
+    expect(pointers.draws({ pointerType: 'touch', width: 10, height: 10, timeStamp: 1 })).toBe(true);
+    expect(pointers.draws({ pointerType: 'touch', width: 60, height: 60, timeStamp: 2 })).toBe(false);
+    expect(pointers.draws({ pointerType: 'pen', width: 1, height: 1, timeStamp: 3 })).toBe(true);
+    expect(pointers.draws({ pointerType: 'touch', width: 10, height: 10, timeStamp: 4 })).toBe(false);
+    expect(pointers.draws({ pointerType: 'mouse', width: 1, height: 1, timeStamp: 5 })).toBe(true);
+    pointers.penSeen = false;
   });
 });

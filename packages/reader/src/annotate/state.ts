@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CHALK_FORMAT_VERSION, composeOverlay, diffLesson, parseOverlay, type Lesson, type LessonObject, type Overlay } from '@chalk-format/model';
+import { CHALK_FORMAT_VERSION, composeOverlay, diffLesson, parseOverlay, type Lesson, type LessonObject, type LessonPage, type Overlay } from '@chalk-format/model';
 
 export type AnnotationOptions = {
   /** Controlled: the host owns the overlay and passes it back after each onOverlayChange. */
@@ -101,6 +101,40 @@ export const edit = {
       changed = true; return { ...p, objects };
     });
     return changed ? { ...l, pages } : l;
+  },
+  /** Replace one object with others in its place (the trim eraser: a stroke cut into what is left of it; none removes it). */
+  splice: (pageId: string, id: string, replacements: readonly LessonObject[]) => (l: Lesson): Lesson => {
+    let changed = false;
+    const pages = l.pages.map((p) => {
+      if (p.id !== pageId) return p;
+      const at = p.objects.findIndex((x) => x.id === id);
+      if (at < 0) return p;
+      changed = true;
+      return { ...p, objects: [...p.objects.slice(0, at), ...replacements, ...p.objects.slice(at + 1)] };
+    });
+    return changed ? { ...l, pages } : l;
+  },
+  /** Remove every object on a page that `keep` does not keep (clearing a page of the notes on it, never the book's own objects). */
+  clear: (pageId: string, keep: (o: LessonObject) => boolean) => (l: Lesson): Lesson => {
+    let changed = false;
+    const pages = l.pages.map((p) => {
+      if (p.id !== pageId) return p;
+      const objects = p.objects.filter(keep);
+      if (objects.length === p.objects.length) return p;
+      changed = true; return { ...p, objects };
+    });
+    return changed ? { ...l, pages } : l;
+  },
+  /** Add a page after `afterId` (at the end when it is not found). A board's new page. */
+  addPage: (page: LessonPage, afterId?: string) => (l: Lesson): Lesson => {
+    const at = afterId ? l.pages.findIndex((p) => p.id === afterId) : -1;
+    const pages = at < 0 ? [...l.pages, page] : [...l.pages.slice(0, at + 1), page, ...l.pages.slice(at + 1)];
+    return { ...l, pages };
+  },
+  /** Remove a page (a board's). The last page stays: a lesson has at least one. */
+  removePage: (pageId: string) => (l: Lesson): Lesson => {
+    if (l.pages.length < 2 || !l.pages.some((p) => p.id === pageId)) return l;
+    return { ...l, pages: l.pages.filter((p) => p.id !== pageId) };
   },
   /**
    * Move an object from one page to another: it leaves `fromId` and lands on top of `toId` as `obj` (the same id, so whatever tracks it by

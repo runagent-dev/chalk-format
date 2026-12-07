@@ -72,6 +72,17 @@ export type ChalkReaderProps = {
   defaultOverlay?: Overlay;
   /** After every change to the notes. */
   onOverlayChange?: (overlay: Overlay) => void;
+  /**
+   * The drawing tool, controlled by the host (its own toolbar; config.features.annotations on, dock off). Unset: the reader's own (the
+   * dock's tools button). 'pan' reads: no drawing, the page's own gestures back.
+   */
+  tool?: ToolId;
+  /** The host's pen: colour, highlighter colour, size (page units), eraser kind and radius. Each one left out is the reader's own. */
+  pen?: { color?: string; highlight?: string; size?: number; eraser?: 'object' | 'trim'; eraserSize?: number };
+  /** Draw the book without the notes (they are kept, and come back when this is false again); no drawing meanwhile. */
+  notesHidden?: boolean;
+  /** Whether the notes can be undone or redone, when that changes (for the host's own Undo and Redo). */
+  onHistoryChange?: (history: { canUndo: boolean; canRedo: boolean }) => void;
   /** Authoring (config.authoring): after every change to the book. */
   onLessonChange?: (lesson: Lesson) => void;
   /** Authoring: whether the book has changes that are not saved yet, when that changes (for the host's own "unsaved" notice or Save button). */
@@ -110,6 +121,20 @@ export type ReaderHandle = {
   zoomTo(zoom: number): void;
   /** Authoring: saves the book as the Save button does (through `onSave`, else a download). Resolves true once saved, false when it was not (the reader is not authoring, or the save failed). Called while a save is already running, it joins that save: no second one starts, and it resolves with the first one's result. */
   save(): Promise<boolean>;
+  /** The notes: undo or redo one gesture. */
+  undo(): void;
+  redo(): void;
+  /** The notes on one page (0-based) removed, the book's own objects left; one undo step. */
+  clearPage(page: number): void;
+  /**
+   * A board (a book of blank pages the notes may add to): a blank page after `after` (0-based; else at the end), the size of the first
+   * page, with `background` (a colour; else white). Returns its index. One undo step.
+   */
+  addPage(after?: number, background?: string): number;
+  /** A board: one page (0-based) removed, the last one kept. One undo step. */
+  removePage(page: number): void;
+  /** Every note, on every page, removed, and pages added to a board gone: back to the book as it is. One undo step. */
+  clearNotes(): void;
   readonly book: Book | null;
 };
 
@@ -264,7 +289,7 @@ function Reader(props: Omit<ChalkReaderProps, 'config'> & { book: Book; config: 
     return base;
   }, [toolSettings, authorTool]);
   const book = useMemo(() => withLibraries(authoringOn ? au.book : original, libs, lookup), [authoringOn, au.book, original, libs, lookup]);
-  const lesson = author ? au.lesson : ann.lesson;
+  const lesson = author ? au.lesson : props.notesHidden ? notesBase.current : ann.lesson;
   const pages = lesson.pages;
   // the selection follows its object to another page (a drag across pages, "Move to page", or the undo or redo of either), along the moves
   // made in this session: never to another object that only shares its id
@@ -344,12 +369,18 @@ function Reader(props: Omit<ChalkReaderProps, 'config'> & { book: Book; config: 
   }, [lesson, deferredQuery, panel, streamText, streamed]);
   // the pen: tool, colours and size
   const A = config.annotations;
-  const [tool, setTool] = useState<ToolId>(A.defaultTool);
-  const [color, setColor] = useState(A.colors[0] ?? '#1f2a44');
-  const [highlight, setHighlight] = useState(A.highlighterColors[0] ?? '#ffe066');
-  const [size, setSize] = useState(A.sizes[Math.min(1, A.sizes.length - 1)] ?? 4);
-  const drawing = config.features.annotations && tool !== 'pan' && !author;
-  const pen: Pen = useMemo(() => ({ tool, color, highlight, size, textSize: [24, 34, 48][Math.max(0, A.sizes.indexOf(size))] ?? 30 }), [tool, color, highlight, size, A.sizes]);
+  const [toolState, setTool] = useState<ToolId>(A.defaultTool);
+  const [colorState, setColor] = useState(A.colors[0] ?? '#1f2a44');
+  const [highlightState, setHighlight] = useState(A.highlighterColors[0] ?? '#ffe066');
+  const [sizeState, setSize] = useState(A.sizes[Math.min(1, A.sizes.length - 1)] ?? 4);
+  // the host's own toolbar, where it has one
+  const tool = props.tool ?? toolState, hp = props.pen;
+  const color = hp?.color ?? colorState, highlight = hp?.highlight ?? highlightState, size = hp?.size ?? sizeState;
+  const drawing = config.features.annotations && tool !== 'pan' && !author && !props.notesHidden;
+  const pen: Pen = useMemo(() => ({
+    tool, color, highlight, size, eraser: hp?.eraser, eraserSize: hp?.eraserSize,
+    textSize: hp?.size !== undefined ? Math.round(Math.max(20, size * 6)) : [24, 34, 48][Math.max(0, A.sizes.indexOf(size))] ?? 30,
+  }), [tool, color, highlight, size, hp?.eraser, hp?.eraserSize, hp?.size, A.sizes]);
   const [toast, setToast] = useState<string | null>(null);
   useEffect(() => { if (!toast) return; const id = setTimeout(() => setToast(null), 3500); return () => clearTimeout(id); }, [toast]);
   const notesFile = useRef<HTMLInputElement>(null);
@@ -734,7 +765,29 @@ function Reader(props: Omit<ChalkReaderProps, 'config'> & { book: Book; config: 
       show.cancel(); if (activeShow.current === show) activeShow.current = null; savingRef.current = false; setSaving(false); setSaveNote(null); ev.end();
     }
   }), [au, props.onSave, props.onSavePatch, props.onMergeReport, at_, authorLocale]);   // eslint-disable-line react-hooks/exhaustive-deps
-  useImperativeHandle(props.handleRef, () => ({ goTo: (n) => goTo(n - 1), next, prev, zoomTo: (z) => viewer.current?.zoomTo(z), save: () => (authoringOn ? saveBook() : Promise.resolve(false)), book }), [goTo, next, prev, book, saveBook, authoringOn]);
+  // the notes' own actions, for a host's toolbar: undo, redo, clearing, and a board's pages
+  const notesRef = useRef({ lesson: ann.lesson, base: notesBase.current, isOwn: ann.isOwn });
+  notesRef.current = { lesson: ann.lesson, base: notesBase.current, isOwn: ann.isOwn };
+  const onHistory = useRef(props.onHistoryChange); onHistory.current = props.onHistoryChange;
+  useEffect(() => { onHistory.current?.({ canUndo: ann.canUndo, canRedo: ann.canRedo }); }, [ann.canUndo, ann.canRedo]);
+  const { undo: annUndo, redo: annRedo, apply: annApply } = ann;
+  const notes = useMemo(() => ({
+    undo: annUndo, redo: annRedo,
+    clearPage: (i: number) => {
+      const pg = notesRef.current.lesson.pages[i];
+      if (pg) annApply(edit.clear(pg.id, (o) => !notesRef.current.isOwn(pg.id, o)));
+    },
+    addPage: (after?: number, background?: string) => {
+      const l = notesRef.current.lesson, first = l.pages[0], at = after === undefined ? l.pages.length - 1 : Math.min(after, l.pages.length - 1);
+      const size = first ? getPageSize(first) : { width: 1600, height: 1000 };
+      const page: LessonPage = { id: generateId('page'), title: '', background: background ? { type: 'color', color: background } : { type: 'blank' }, objects: [], width: size.width, height: size.height };
+      annApply(edit.addPage(page, l.pages[at]?.id));
+      return at + 1;
+    },
+    removePage: (i: number) => { const pg = notesRef.current.lesson.pages[i]; if (pg) annApply(edit.removePage(pg.id)); },
+    clearNotes: () => annApply(() => notesRef.current.base),
+  }), [annUndo, annRedo, annApply]);
+  useImperativeHandle(props.handleRef, () => ({ goTo: (n) => goTo(n - 1), next, prev, zoomTo: (z) => viewer.current?.zoomTo(z), save: () => (authoringOn ? saveBook() : Promise.resolve(false)), ...notes, book }), [goTo, next, prev, book, saveBook, authoringOn, notes]);
   // Ctrl or Cmd+S saves the book while it is being edited, wherever on the page the keyboard focus is (the browser's own "save page" is no use
   // here); a text field outside the reader keeps its keys, and a key another handler already took is left alone
   const saveRef = useRef(saveBook);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  ArrowUpRightIcon, CircleIcon, CursorIcon, EraserIcon, HandIcon, HighlighterIcon, LineSegmentIcon, PenNibIcon, SquareIcon, TextTIcon,
+  ArrowUpRightIcon, CircleIcon, CursorIcon, EraserIcon, HandIcon, HighlighterIcon, LineSegmentIcon, PenNibIcon, CursorClickIcon, SquareIcon, TextTIcon,
 } from '@phosphor-icons/react';
 import type { Locale, ReaderConfig, ToolId } from '../config.js';
 import { strings } from '../i18n.js';
@@ -9,6 +9,7 @@ export const TOOL_ICON: Record<ToolId, (size: number) => ReactNode> = {
   pan: (s) => <HandIcon size={s} />, select: (s) => <CursorIcon size={s} />, pen: (s) => <PenNibIcon size={s} />,
   highlighter: (s) => <HighlighterIcon size={s} />, eraser: (s) => <EraserIcon size={s} />, text: (s) => <TextTIcon size={s} />,
   rect: (s) => <SquareIcon size={s} />, ellipse: (s) => <CircleIcon size={s} />, line: (s) => <LineSegmentIcon size={s} />, arrow: (s) => <ArrowUpRightIcon size={s} />,
+  laser: (s) => <CursorClickIcon size={s} />,
 };
 
 /** The dock's tools button: the current tool (with its colour), and a popover to change tool, colour and size. */
